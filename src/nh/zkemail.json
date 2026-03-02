@@ -1,0 +1,45 @@
+{
+  "name": "My Unseal Conditions",
+  "description": "Visual editor for unseal conditions",
+  "starting_node": "UnsealOpeningModule_0",
+  "nodes": [
+    {
+      "node_id": "UnsealOpeningModule_0",
+      "module_name": "UnsealOpeningModule",
+      "public_inputs": []
+    },
+    {
+      "node_id": "ZKEmailModule_1",
+      "module_name": "ZKEmailModule",
+      "public_inputs": []
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "UnsealOpeningModule_0_ZKEmailModule_1_reveal_value_subject_value",
+      "from_node_id": "UnsealOpeningModule_0",
+      "to_node_id": "ZKEmailModule_1",
+      "mapping": [
+        "reveal_value",
+        "subject_value"
+      ],
+      "input_type": "signal_pass"
+    }
+  ],
+  "data_streams": [],
+  "forks": {
+    "root": [
+      "UnsealOpeningModule_0",
+      "ZKEmailModule_1"
+    ]
+  },
+  "fork_list": [
+    "root"
+  ],
+  "node_to_fork_map": {
+    "UnsealOpeningModule_0": "root",
+    "ZKEmailModule_1": "root"
+  },
+  "index_counter": 2,
+  "comments": {}
+}
