@@ -3,9 +3,10 @@ import { localProofLibrary, localAddressMap } from "./proof_library";
 import {localModuleLibrary} from "./module_library";
 import zkemailjson from "./zkemail.json";
 import { hashEmailAddress } from "./utils";
+
 import { DefaultAnchoredOpeningProofModule } from "../../../nihilium-core/packages/privacy-lib/dist/lib/unseal_conditions/modules/standard_modules/default_anchored_opening_module";
 import { ZKEmailModule } from "../../../nihilium-core/packages/privacy-lib/dist/lib/unseal_conditions/modules/standard_modules/ZKEmail";
-const emailServiceUrl = (import.meta as any).env as string;
+const emailServiceUrl = (import.meta as any).env.VITE_EMAIL_SERVICE_URL as string;
 var apiUrl = (import.meta as any).env.VITE_BASE_API_URL;
 setApiEndpoint(apiUrl);
 /**
@@ -121,7 +122,9 @@ export async function decryptValue(
 
 export var ZKEmailCollection = new nhsdk.UnsealConditionCollectionTypes.UnsealConditionCollection(
     "ZKEmailCollection", "", localProofLibrary, localModuleLibrary);
-    
+    ZKEmailCollection.import_from_json(zkemailjson);
+    //TODO ugly hack needs to come from the file
+    ZKEmailCollection.add_data_stream("datastream", "UnsealOpeningModule_0", "top_level_merkle_root");
 
 
 
@@ -129,8 +132,9 @@ export var ZKEmailCollection = new nhsdk.UnsealConditionCollectionTypes.UnsealCo
 
 
 export async function getZKEmailSealingProcess(): Promise<nhsdk.ClientSingleShareSealingProcess> {
+    
     var ZKEmailTemplate = ZKEmailCollection.createTemplate(localAddressMap);
-    ZKEmailCollection.import_from_json(zkemailjson);
+    
 
     var datastreams = await getFullDatastreams();
     var processors = await getFullProcessors();
@@ -167,7 +171,8 @@ export async function getZKEmailSealingPackage(email: string, value: string): Pr
     var datastreams = await getFullDatastreams();
     var datastream = datastreams[0];
     await datastream.initialize();
-    await sealingProcess.initialize(newSecret, metadataRoot, { "email_address_hash": BigInt(hashEmailAddress(email)) } ,
+    await sealingProcess.initialize(newSecret, metadataRoot, { 
+        "email_address_hash": BigInt(hashEmailAddress(email)) } ,
         { "datastream" : datastream.getAddress() } );
     const sealingCommitment = await sealingProcess.request_commitment_to_processor();
     //AES encrypt the value
@@ -183,43 +188,80 @@ export async function getZKEmailSealingPackage(email: string, value: string): Pr
 
 export async function unsealZKEmail(sealingPackage: nhsdk.protocolTypes.SingleSealStoragePackage, 
     callback:(update:String ) => void): Promise<string> {
-    const unsealingProcess = await getDefaultUnsealingProcess(sealingPackage);
+        var dataStreams = await getFullDatastreams();
+        
+        const resolvedDataStream = dataStreams[0]
+        await resolvedDataStream.initialize();
+        var processorEndpoints = await getFullProcessors();
+        var processorEndpoint = processorEndpoints[0];
+        var template =nhsdk.CollectionTemplateTypes.from_json(sealingPackage.private_package.unseal_template, localProofLibrary, localModuleLibrary)
+        /*
+var template = from_json(single_seal.private_package.unseal_template, 
+      new StandardProofLibrary(), new StandardModuleLibrary());
+        */
+        
+    const unsealingProcess = new nhsdk.ClientSingleShareUnsealingProcess(
+        processorEndpoint,
+        ZKEmailCollection,
+        template ,
+        {[resolvedDataStream.getAddress()]: resolvedDataStream}, 
+        sealingPackage);
     await unsealingProcess.initialize();
-    await unsealingProcess.publish_reveal_value();
+    await unsealingProcess.publish_reveal_value(resolvedDataStream.getAddress());
     callback("Awaiting anchoring to be provable...");
     await unsealingProcess.await_reveal_value_to_be_provable();
     callback("Sending recovery email...");
     //call url
-    var emailSubject = sealingPackage.public_package.reveal_value
+   
+    var emailSubject =  nhsdk.utils.toPaddedHex(BigInt(sealingPackage.public_package.reveal_value.toString()))
+
     const response = await fetch(`${emailServiceUrl}/recovery`, {
         method: "POST",
         body: JSON.stringify({
             "recovery_id": emailSubject,
 	        "recovery_secret": emailSubject,
-            "email": sealingPackage.private_package.proving_hints.email })
+            "email": sealingPackage.private_package.proving_hints.email }),
+        headers: {
+            "Content-Type": "application/json"
+        }
     });
     callback("Recovery email sent. Awaiting reply...");
     while (true) {
 
         //localhost:3001/recovery/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaabaef/proofs
-        const response = await fetch(`${emailServiceUrl}/recovery/${emailSubject}/proofs`);
+        try {
+        const response = await fetch(`${emailServiceUrl}/recovery/${emailSubject}/proofs`, {
+            method: "POST",
+        });
         const data = await response.json();
         if (data.status == "accepted") {
             break;
         }
-        await new Promise(resolve => setTimeout(resolve, 1000));
+        } catch (error) {
+            console.error("Error sending recovery email:", error);
+            
+        }
+        await new Promise(resolve => setTimeout(resolve, 2000));
     }
-    callback("Proof accepted. Awaiting ZKEmail proof to be finished...");
+    callback("Email reply received. Awaiting ZKEmail proof to be finished...");
     var emailProof = "";
     var emailPublicSignals = []
     while (true) {
         //localhost:3001/recovery/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaabaef/proofs
+        try {
         const response = await fetch(`${emailServiceUrl}/recovery/${emailSubject}/proofs/${emailSubject}`);
         const data = await response.json();
         if (data.status == "finished") {
             emailProof = data.proof.hex;
-            emailPublicSignals = data.public_signals;
+            if(emailProof.slice(0, 2) != "0x") {
+                emailProof = "0x" + emailProof;
+            }
+            emailPublicSignals = data.publicSignals;
             break;
+        }
+        } catch (error) {
+            console.error("Error getting proofs:", error);
+         //   break;
         }
         await new Promise(resolve => setTimeout(resolve, 1000));
     }
@@ -267,7 +309,9 @@ export async function unsealZKEmail(sealingPackage: nhsdk.protocolTypes.SingleSe
       callback("Processing unseal response...");
       var final_result = await unsealingProcess.process_unseal_response(unsealResult);
       callback("Unseal response processed. Returning value...");
-      return await decryptValue(sealingPackage.private_package.proving_hints.encrypted_value, final_result);
+      var decryptedValue = await decryptValue(sealingPackage.private_package.proving_hints.encrypted_value, final_result);
+      console.log("decryptedValue", decryptedValue);
+      return decryptedValue;
 
 }
     

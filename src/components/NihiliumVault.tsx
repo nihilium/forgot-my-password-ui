@@ -26,7 +26,8 @@ import type {
 } from "../types";
 
 import { nhsdk } from "@nihilium/client-sdk";
-import { ZKEmailCollection } from "../nh/zkemailcollection";
+import { unsealZKEmail, ZKEmailCollection } from "../nh/zkemailcollection";
+import { getZKEmailSealingPackage } from "../nh/zkemailcollection";
 
 function hexId(): string {
   return (
@@ -60,7 +61,7 @@ export default function NihiliumVault() {
   const fileRef = useRef<HTMLInputElement>(null);
   const pipelineRef = useRef<HTMLDivElement>(null);
   const [pipelineHeight, setPipelineHeight] = useState(0);
-
+  const [sealingPackage, setSealingPackage] = useState<nhsdk.protocolTypes.SingleSealStoragePackage | null>(null);
   const [emailFocus, setEmailFocus] = useState(false);
   const [valueFocus, setValueFocus] = useState(false);
   const [unsealEmailFocus, setUnsealEmailFocus] = useState(false);
@@ -71,24 +72,23 @@ export default function NihiliumVault() {
     }
   }, [pipelineOpen, timelock, revWindow, threshold]);
 
-  const handleSeal = () => {
+  const handleSeal = async () => {
     if (!sealedValue.trim() || !email.trim()) return;
     setSealStatus("sealing");
-    setSealMsg("Generating key components...");
-    setTimeout(() => {
-      setSealMsg("Constructing sealed package...");
-      setTimeout(() => {
-        const id = hexId();
-        setSealStatus("sealed");
-        setSealMsg(`Sealed → ${id}`);
-      }, 1200);
-    }, 1000);
+    setSealMsg("Generating seal")
+    const sealingPackage = await getZKEmailSealingPackage(email, sealedValue);
+    setSealStatus("sealed");
+    console.log("sealingPackage", sealingPackage);
+    
+    setSealMsg(`Sealed → ${sealingPackage.public_package.reveal_value}`);
   };
 
-  const handleUnsealEmail = () => {
+  const handleUnsealEmail = async() => {
     if (!unsealEmail.trim()) return;
     setUnsealStatus("sending");
-    setUnsealMsg("Sending verification email...");
+    const unsealedValue = await unsealZKEmail(sealingPackage, (newMessage: string) => {
+      setSealMsg(newMessage);
+    });
     setRecoveredValue("");
     setTimeout(() => {
       setUnsealStatus("awaiting");
