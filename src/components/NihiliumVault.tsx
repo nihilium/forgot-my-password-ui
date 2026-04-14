@@ -12,11 +12,17 @@ import {
   Upload,
   Loader2,
   Shield,
+  AlertTriangle,
+  X,
+  Linkedin,
+  Clock,
+  RotateCcw,
 } from "lucide-react";
 import { C, SANS, MONO, globalCSS, labelStyle } from "../constants/theme";
 import { NSelect } from "./NSelect";
 import { NStepper } from "./NStepper";
 import { StatusLine } from "./StatusLine";
+import { AboutModal } from "./AboutModal";
 import type {
   SealStatus,
   UnsealStatus,
@@ -25,9 +31,12 @@ import type {
   RevWindowOption,
 } from "../types";
 
-import { nhsdk } from "@nihilium/client-sdk";
-import { unsealZKEmail, ZKEmailCollection } from "../nh/zkemailcollection";
+import { nhsdk, preload_circuits } from "@nihilium/client-sdk";
+import { unsealZKEmail } from "../nh/zkemailcollection";
 import { getZKEmailSealingPackage } from "../nh/zkemailcollection";
+import logo from "../logo.webp";
+
+preload_circuits();
 
 function hexId(): string {
   return (
@@ -65,12 +74,40 @@ export default function NihiliumVault() {
   const [emailFocus, setEmailFocus] = useState(false);
   const [valueFocus, setValueFocus] = useState(false);
   const [unsealEmailFocus, setUnsealEmailFocus] = useState(false);
+  const [showAboutModal, setShowAboutModal] = useState(false);
+  const [hasStoredPackage, setHasStoredPackage] = useState(false);
 
   useEffect(() => {
     if (pipelineRef.current) {
       setPipelineHeight(pipelineOpen ? pipelineRef.current.scrollHeight : 0);
     }
   }, [pipelineOpen, timelock, revWindow, threshold]);
+
+  const checkStoredPackage = useCallback(() => {
+    try {
+      const stored = sessionStorage.getItem("nihilium_last_sealed_package");
+      if (stored) {
+        // Validate that it's valid JSON
+        JSON.parse(stored);
+        setHasStoredPackage(true);
+      } else {
+        setHasStoredPackage(false);
+      }
+    } catch (error) {
+      // Invalid or corrupted data, clear it
+      sessionStorage.removeItem("nihilium_last_sealed_package");
+      setHasStoredPackage(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    // Check for stored package when in unseal mode and no file is loaded
+    if (mode === "unseal" && !shardFile && !recoveredValue) {
+      checkStoredPackage();
+    } else {
+      setHasStoredPackage(false);
+    }
+  }, [mode, shardFile, recoveredValue, checkStoredPackage]);
 
   const handleSeal = async () => {
     if (!sealedValue.trim() || !email.trim()) return;
@@ -79,51 +116,150 @@ export default function NihiliumVault() {
     const sealingPackage = await getZKEmailSealingPackage(email, sealedValue);
     setSealStatus("sealed");
     console.log("sealingPackage", sealingPackage);
+    setSealingPackage(sealingPackage);
+    setSealMsg(`Secret Sealed and downloaded.`);
     
-    setSealMsg(`Sealed → ${sealingPackage.public_package.reveal_value}`);
+    // Download the sealed package as 'seal.nh'
+    const packageJson = JSON.stringify(sealingPackage, null, 2);
+    const blob = new Blob([packageJson], { type: 'application/octet-stream'  });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'nihilium-seal.nh';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    
+    // Clear any existing stored package and store the new one
+    try {
+      sessionStorage.removeItem("nihilium_last_sealed_package");
+      sessionStorage.setItem("nihilium_last_sealed_package", packageJson);
+    } catch (error) {
+      // Handle sessionStorage errors (e.g., private browsing)
+      console.warn("Could not store package in sessionStorage:", error);
+    }
+    
+    // Reset sealing package to null
+    setSealingPackage(null);
+    
+    // Clear text boxes
+    setSealMsg(`Secret Sealed and downloaded.`);
+    setSealedValue("");
+    setEmail("");
   };
 
-  const handleUnsealEmail = async() => {
-    if (!unsealEmail.trim()) return;
-    setUnsealStatus("sending");
-    const unsealedValue = await unsealZKEmail(sealingPackage, (newMessage: string) => {
-      setSealMsg(newMessage);
-    });
-    setRecoveredValue("");
-    setTimeout(() => {
-      setUnsealStatus("awaiting");
-      setUnsealMsg("Awaiting ZKEmail proof — reply to verify ownership");
-      setTimeout(() => {
-        setUnsealStatus("unsealed");
-        setUnsealMsg("Unsealed successfully");
-        setRecoveredValue("my-super-secret-password-123");
-      }, 2500);
-    }, 1500);
-  };
+  // const handleUnsealEmail = async() => {
+  //   if (!unsealEmail.trim()) return;
+  //   setUnsealStatus("sending");
+  //   const unsealedValue = await unsealZKEmail(sealingPackage, (newMessage: string) => {
+  //     setSealMsg(newMessage);
+  //   });
+  //   setRecoveredValue("");
+  //   setTimeout(() => {
+  //     setUnsealStatus("awaiting");
+  //     setUnsealMsg("Awaiting ZKEmail proof — reply to verify ownership");
+  //     setTimeout(() => {
+  //       setUnsealStatus("unsealed");
+  //       setUnsealMsg("Unsealed successfully");
+  //       setRecoveredValue("my-super-secret-password-123");
+  //     }, 2500);
+  //   }, 1500);
+  // };
 
-  const handleUnsealShard = () => {
-    if (!shardFile) return;
+  const handleUnsealShard = async () => {
+    if (!sealingPackage) return;
     setUnsealStatus("validating");
     setUnsealMsg("Validating recovery shard...");
     setRecoveredValue("");
-    setTimeout(() => {
+    try {
+      const result = await unsealZKEmail(sealingPackage, (newMessage: string) => {
+        if(newMessage == "Recovery email sent. Awaiting reply..."){
+          setUnsealMsg(newMessage);
+          setUnsealStatus("required_action");
+        }else{
+          setUnsealMsg(newMessage);
+        }
+        
+      });
       setUnsealStatus("unsealed");
       setUnsealMsg("Unsealed successfully");
-      setRecoveredValue("my-super-secret-password-123");
-    }, 2000);
+      setRecoveredValue(result);
+    } catch (error) {
+      console.error("Error unsealing:", error);
+      setUnsealStatus("failed");
+      setUnsealMsg("Failed to unseal package");
+    }
   };
 
-  const handleDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+  const handleDrop = useCallback(async (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragOver(false);
     const file = e.dataTransfer?.files?.[0];
-    if (file) setShardFile(file);
+    if (file && file.name.toLowerCase().endsWith('.nh')) {
+      setShardFile(file);
+      await loadSealingPackage(file);
+    }
   }, []);
+
+  const loadSealingPackage = async (file: File) => {
+    try {
+      const text = await file.text();
+      const packageData = JSON.parse(text) as nhsdk.protocolTypes.SingleSealStoragePackage;
+      setSealingPackage(packageData);
+      setUnsealStatus("idle");
+      setUnsealMsg("");
+    } catch (error) {
+      console.error("Error loading sealing package:", error);
+      setUnsealStatus("failed");
+      setUnsealMsg("Failed to load package file");
+    }
+  };
+
+  const loadStoredPackage = () => {
+    try {
+      const stored = sessionStorage.getItem("nihilium_last_sealed_package");
+      if (!stored) {
+        setHasStoredPackage(false);
+        return;
+      }
+      const packageData = JSON.parse(stored) as nhsdk.protocolTypes.SingleSealStoragePackage;
+      setSealingPackage(packageData);
+      setUnsealStatus("idle");
+      setUnsealMsg("");
+      setHasStoredPackage(false);
+      // Remove from sessionStorage after loading
+      sessionStorage.removeItem("nihilium_last_sealed_package");
+    } catch (error) {
+      console.error("Error loading stored package:", error);
+      setUnsealStatus("failed");
+      setUnsealMsg("Failed to load stored package");
+      // Clear corrupted data
+      sessionStorage.removeItem("nihilium_last_sealed_package");
+      setHasStoredPackage(false);
+    }
+  };
 
   const handleCopy = () => {
     navigator.clipboard?.writeText(recoveredValue);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleUnsealAnother = () => {
+    setRecoveredValue("");
+    setShardFile(null);
+    setSealingPackage(null);
+    setUnsealStatus("idle");
+    setUnsealMsg("");
+  };
+
+  const handleClearCachedSeal = () => {
+    setSealingPackage(null);
+    setUnsealStatus("idle");
+    setUnsealMsg("");
+    // Re-check for stored package
+    checkStoredPackage();
   };
 
   const inputBase = (focused: boolean): React.CSSProperties => ({
@@ -176,38 +312,16 @@ export default function NihiliumVault() {
 
       {/* Header */}
       <header style={{ padding: "40px 0 0", textAlign: "center" }}>
-        <div
+        <img
+          src={logo}
+          alt="Nihilium"
           style={{
-            width: 64,
-            height: 64,
+            width: 128,
+            height: 128,
             margin: "0 auto 12px",
-            border: `2px solid ${C.text}`,
-            borderRadius: 6,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            fontFamily: SANS,
+            display: "block",
           }}
-        >
-          <span
-            style={{ fontSize: 8, fontWeight: 500, color: C.textMid, lineHeight: 1, marginBottom: 1 }}
-          >
-            0
-          </span>
-          <span style={{ fontSize: 22, fontWeight: 700, lineHeight: 1 }}>Nh</span>
-        </div>
-        <h1
-          style={{
-            fontFamily: SANS,
-            fontSize: 22,
-            fontWeight: 700,
-            letterSpacing: "0.18em",
-            color: C.text,
-          }}
-        >
-          NIHILIUM
-        </h1>
+        />
         <span
           style={{
             fontFamily: SANS,
@@ -217,7 +331,7 @@ export default function NihiliumVault() {
             fontWeight: 500,
           }}
         >
-          vault
+          Decentralized 'forgot my password'
         </span>
       </header>
 
@@ -242,6 +356,8 @@ export default function NihiliumVault() {
                   setSealStatus("idle");
                   setUnsealStatus("idle");
                   setRecoveredValue("");
+                  setSealingPackage(null);
+                  setShardFile(null);
                 }}
                 style={{
                   flex: 1,
@@ -365,6 +481,7 @@ export default function NihiliumVault() {
                       letterSpacing: "0.08em",
                       cursor: "pointer",
                       transition: "all 0.2s",
+                      
                     }}
                   >
                     <span style={{ display: "flex", alignItems: "center", gap: 7 }}>
@@ -397,10 +514,36 @@ export default function NihiliumVault() {
                         borderRadius: "0 0 7px 7px",
                       }}
                     >
+                      <div
+                        style={{
+                          background: "rgba(255, 197, 66, 0.10)",
+                          color: "#886400",
+                          fontFamily: SANS,
+                          fontSize: 13,
+                          padding: "9px 13px",
+                          borderRadius: 6,
+                          border: "1px solid #ffe9b5",
+                          marginBottom: 16,
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontWeight: 700,
+                            marginRight: 4
+                          }}
+                        >
+                          INFO:
+                        </span>
+                        Future updates will allow more configuration
+                      </div>
                       <NSelect
                         label="Timelock"
                         value={timelock}
                         onChange={(v) => setTimelock(v as TimelockOption)}
+                        disabled={true}
                         options={[
                           { value: "none", label: "None" },
                           { value: "24h", label: "24 hours" },
@@ -419,6 +562,7 @@ export default function NihiliumVault() {
                           { value: "24h", label: "24 hours" },
                           { value: "7d", label: "7 days" },
                         ]}
+                        disabled={true}
                         hint="Time window to cancel an unseal request after initiation"
                       />
                       <NStepper
@@ -449,223 +593,304 @@ export default function NihiliumVault() {
                   )}
                 </button>
 
+                {sealStatus === "sealed" && (
+                  <div
+                    style={{
+                      marginTop: 14,
+                      marginBottom: 4,
+                      padding: "10px 12px",
+                      borderRadius: 7,
+                      border: `1px solid ${C.inputBorder}`,
+                      background: "rgba(255,255,255,0.35)",
+                      fontFamily: SANS,
+                      fontSize: 12,
+                      color: C.textMid,
+                      textAlign: "left",
+                    }}
+                  >
+                    <strong style={{ fontWeight: 600, color: C.text }}>Next step:</strong>{" "}
+                    Keep the downloaded <code>nihilium-seal.nh</code> file safe — you can use it
+                    later in the <span style={{ fontWeight: 600 }}>Unseal</span> tab to recover
+                    your secret.
+                  </div>
+                )}
+
                 <StatusLine status={sealStatus} message={sealMsg} />
 
-                <p
+                <div
                   style={{
-                    fontFamily: SANS,
-                    fontSize: 11,
-                    color: C.textDim,
                     marginTop: 22,
-                    lineHeight: 1.7,
                     textAlign: "center",
                     padding: "0 4px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 8,
+                    flexWrap: "wrap",
                   }}
                 >
-                  Your sealed value never exists in plaintext. Recovery requires satisfying the
-                  conditions above — no party can bypass them.
-                </p>
+                  <p
+                    style={{
+                      fontFamily: SANS,
+                      fontSize: 11,
+                      color: C.textDim,
+                      lineHeight: 1.7,
+                      margin: 0,
+                    }}
+                  >
+                    Your sealed value never exists in plaintext. Recovery requires satisfying the
+                    conditions above.
+                  </p>
+                  <button
+                    onClick={() => setShowAboutModal(true)}
+                    style={{
+                      background: "transparent",
+                      border: "none",
+                      color: C.textMid,
+                      fontFamily: SANS,
+                      fontSize: 11,
+                      cursor: "pointer",
+                      textDecoration: "none",
+                      borderBottom: `1px solid ${C.divider}`,
+                      padding: 0,
+                      lineHeight: 1.7,
+                    }}
+                  >
+                    About this app
+                  </button>
+                </div>
               </>
             )}
 
             {/* ──── UNSEAL MODE ──── */}
             {mode === "unseal" && (
               <>
-                {/* Method selector */}
-                <div style={{ display: "flex", gap: 10, marginBottom: 22 }}>
-                  {(
-                    [
-                      { id: "email", icon: <Mail size={14} />, label: "ZKEmail" },
-                      { id: "shard", icon: <FileKey size={14} />, label: "Recovery Shard" },
-                    ] as const
-                  ).map((m) => (
-                    <button
-                      key={m.id}
-                      onClick={() => {
-                        setUnsealMethod(m.id);
-                        setUnsealStatus("idle");
-                        setRecoveredValue("");
-                      }}
-                      style={{
-                        flex: 1,
-                        padding: "12px 14px",
-                        background:
-                          unsealMethod === m.id
-                            ? "rgba(255,255,255,0.55)"
-                            : "rgba(255,255,255,0.2)",
-                        border: `1px solid ${
-                          unsealMethod === m.id ? C.inputFocusBorder : C.inputBorder
-                        }`,
-                        borderRadius: 7,
-                        color: unsealMethod === m.id ? C.text : C.textMuted,
-                        fontFamily: SANS,
-                        fontSize: 12,
-                        fontWeight: unsealMethod === m.id ? 600 : 500,
-                        textTransform: "uppercase",
-                        letterSpacing: "0.05em",
-                        cursor: "pointer",
-                        transition: "all 0.2s",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        gap: 7,
-                      }}
-                    >
-                      {m.icon} {m.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Email method */}
-                {unsealMethod === "email" && (
+                {!recoveredValue ? (
                   <>
-                    <div style={{ marginBottom: 16 }}>
-                      <label style={labelStyle}>Email Address</label>
-                      <div style={{ position: "relative" }}>
-                        <Mail
-                          size={14}
+                    {hasStoredPackage && !shardFile && (
+                      <div
+                        style={{
+                          marginBottom: 12,
+                          textAlign: "center",
+                        }}
+                      >
+                        <button
+                          onClick={loadStoredPackage}
                           style={{
-                            position: "absolute",
-                            left: 14,
-                            top: "50%",
-                            transform: "translateY(-50%)",
-                            color: C.textDim,
-                          }}
-                        />
-                        <input
-                          type="email"
-                          value={unsealEmail}
-                          onChange={(e) => setUnsealEmail(e.target.value)}
-                          onFocus={() => setUnsealEmailFocus(true)}
-                          onBlur={() => setUnsealEmailFocus(false)}
-                          placeholder="you@example.com"
-                          style={{ ...inputBase(unsealEmailFocus), paddingLeft: 38 }}
-                        />
-                      </div>
-                    </div>
-                    <p
-                      style={{
-                        fontFamily: SANS,
-                        fontSize: 12,
-                        color: C.textMuted,
-                        marginBottom: 18,
-                        lineHeight: 1.6,
-                      }}
-                    >
-                      A verification email will be sent. Reply to prove ownership — no links, no
-                      codes.
-                    </p>
-                    <button
-                      onClick={handleUnsealEmail}
-                      disabled={!unsealEmail.trim() || isProcessing(unsealStatus)}
-                      style={btnPrimary(!unsealEmail.trim() || isProcessing(unsealStatus))}
-                    >
-                      {isProcessing(unsealStatus) ? (
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                          <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} />{" "}
-                          Processing...
-                        </span>
-                      ) : (
-                        "Send Unseal Request"
-                      )}
-                    </button>
-                  </>
-                )}
-
-                {/* Shard method */}
-                {unsealMethod === "shard" && (
-                  <>
-                    <div
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        setDragOver(true);
-                      }}
-                      onDragLeave={() => setDragOver(false)}
-                      onDrop={handleDrop}
-                      onClick={() => fileRef.current?.click()}
-                      style={{
-                        border: `2px dashed ${dragOver ? C.text : C.inputBorder}`,
-                        borderRadius: 7,
-                        padding: "32px 16px",
-                        textAlign: "center",
-                        cursor: "pointer",
-                        transition: "all 0.2s",
-                        marginBottom: 16,
-                        background: dragOver ? "rgba(255,255,255,0.4)" : "rgba(255,255,255,0.15)",
-                      }}
-                    >
-                      <input
-                        ref={fileRef}
-                        type="file"
-                        accept=".shard,.json"
-                        style={{ display: "none" }}
-                        onChange={(e) => setShardFile(e.target.files?.[0] ?? null)}
-                      />
-                      {shardFile ? (
-                        <div
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
+                            background: "transparent",
+                            border: "none",
+                            color: C.textMid,
+                            fontFamily: SANS,
+                            fontSize: 11,
+                            cursor: "pointer",
+                            textDecoration: "none",
+                            borderBottom: `1px solid ${C.divider}`,
+                            padding: 0,
+                            lineHeight: 1.7,
+                            display: "inline-flex",
                             alignItems: "center",
-                            gap: 6,
+                            gap: 4,
+                          }}
+                          onMouseEnter={(e) => {
+                            e.currentTarget.style.color = C.text;
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.color = C.textMid;
                           }}
                         >
-                          <FileKey size={24} style={{ color: C.text }} />
-                          <span
-                            style={{
-                              fontFamily: MONO,
-                              fontSize: 12,
-                              color: C.text,
-                              fontWeight: 500,
-                            }}
-                          >
-                            {shardFile.name}
-                          </span>
-                          <span style={{ fontFamily: MONO, fontSize: 10, color: C.textMuted }}>
-                            {(shardFile.size / 1024).toFixed(1)} KB
-                          </span>
-                        </div>
-                      ) : (
+                          <Clock size={12} />
+                          Use just generated seal
+                        </button>
+                      </div>
+                    )}
+                    {sealingPackage && !shardFile ? (
+                      <div
+                        style={{
+                          border: `1px solid ${C.inputBorder}`,
+                          borderRadius: 7,
+                          padding: "20px 16px",
+                          textAlign: "center",
+                          marginBottom: 16,
+                          background: "rgba(255,255,255,0.2)",
+                          display: "flex",
+                          flexDirection: "column",
+                          alignItems: "center",
+                          gap: 12,
+                        }}
+                      >
                         <div
                           style={{
                             display: "flex",
-                            flexDirection: "column",
                             alignItems: "center",
                             gap: 8,
                           }}
                         >
-                          <Upload size={22} style={{ color: C.textMuted }} />
+                          <Clock size={18} style={{ color: C.textMid }} />
                           <span
                             style={{
                               fontFamily: SANS,
-                              fontSize: 12,
-                              color: C.textMid,
+                              fontSize: 13,
+                              color: C.text,
                               fontWeight: 500,
                             }}
                           >
-                            Drop .shard or .json file
-                          </span>
-                          <span style={{ fontFamily: SANS, fontSize: 11, color: C.textDim }}>
-                            or click to browse
+                            Using cached seal
                           </span>
                         </div>
-                      )}
-                    </div>
-                    <p
-                      style={{
-                        fontFamily: SANS,
-                        fontSize: 12,
-                        color: C.textMuted,
-                        marginBottom: 18,
-                        lineHeight: 1.6,
-                      }}
-                    >
-                      Drop your recovery shard. Generated when the package was originally sealed.
-                    </p>
+                        <button
+                          onClick={handleClearCachedSeal}
+                          style={{
+                            background: "transparent",
+                            border: "none",
+                            color: C.textMid,
+                            fontFamily: SANS,
+                            fontSize: 11,
+                            cursor: "pointer",
+                            textDecoration: "none",
+                            borderBottom: `1px solid ${C.divider}`,
+                            padding: 0,
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                          }}
+                          onMouseEnter={(e) => {
+                            e.currentTarget.style.color = C.text;
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.color = C.textMid;
+                          }}
+                        >
+                          <RotateCcw size={12} />
+                          Use file instead
+                        </button>
+                      </div>
+                    ) : (
+                      <div
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setDragOver(true);
+                        }}
+                        onDragLeave={() => setDragOver(false)}
+                        onDrop={handleDrop}
+                        onClick={() => fileRef.current?.click()}
+                        style={{
+                          border: `2px dashed ${dragOver ? C.text : C.inputBorder}`,
+                          borderRadius: 7,
+                          padding: "32px 16px",
+                          textAlign: "center",
+                          cursor: "pointer",
+                          transition: "all 0.2s",
+                          marginBottom: 16,
+                          background: dragOver ? "rgba(255,255,255,0.4)" : "rgba(255,255,255,0.15)",
+                        }}
+                      >
+                        <input
+                          ref={fileRef}
+                          type="file"
+                          accept=".nh"
+                          style={{ display: "none" }}
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (file && file.name.toLowerCase().endsWith('.nh')) {
+                              setShardFile(file);
+                              await loadSealingPackage(file);
+                            }
+                          }}
+                        />
+                        {shardFile ? (
+                          <div
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              alignItems: "center",
+                              gap: 6,
+                            }}
+                          >
+                            <FileKey size={24} style={{ color: C.text }} />
+                            <span
+                              style={{
+                                fontFamily: MONO,
+                                fontSize: 12,
+                                color: C.text,
+                                fontWeight: 500,
+                              }}
+                            >
+                              {shardFile.name}
+                            </span>
+                            <span style={{ fontFamily: MONO, fontSize: 10, color: C.textMuted }}>
+                              {(shardFile.size / 1024).toFixed(1)} KB
+                            </span>
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              alignItems: "center",
+                              gap: 8,
+                            }}
+                          >
+                            <Upload size={22} style={{ color: C.textMuted }} />
+                            <span
+                              style={{
+                                fontFamily: SANS,
+                                fontSize: 12,
+                                color: C.textMid,
+                                fontWeight: 500,
+                              }}
+                            >
+                              Drop .nh file
+                            </span>
+                            <span style={{ fontFamily: SANS, fontSize: 11, color: C.textDim }}>
+                              or click to browse
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {sealingPackage?.private_package?.proving_hints?.email && (
+                      <div
+                        style={{
+                          marginBottom: 16,
+                          padding: "12px 16px",
+                          background: "rgba(255,255,255,0.2)",
+                          border: `1px solid ${C.inputBorder}`,
+                          borderRadius: 7,
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                        }}
+                      >
+                        <Mail size={14} style={{ color: C.textMid, flexShrink: 0 }} />
+                        <span
+                          style={{
+                            fontFamily: SANS,
+                            fontSize: 13,
+                            color: C.text,
+                            fontWeight: 500,
+                          }}
+                        >
+                          {sealingPackage.private_package.proving_hints.email}
+                        </span>
+                      </div>
+                    )}
+                    {!sealingPackage && (
+                      <p
+                        style={{
+                          fontFamily: SANS,
+                          fontSize: 12,
+                          color: C.textMuted,
+                          marginBottom: 18,
+                          lineHeight: 1.6,
+                        }}
+                      >
+                        Drop your recovery file. Generated when the package was originally sealed.
+                      </p>
+                    )}
                     <button
                       onClick={handleUnsealShard}
-                      disabled={!shardFile || isProcessing(unsealStatus)}
-                      style={btnPrimary(!shardFile || isProcessing(unsealStatus))}
+                      disabled={!sealingPackage || isProcessing(unsealStatus)}
+                      style={btnPrimary(!sealingPackage || isProcessing(unsealStatus))}
                     >
                       {unsealStatus === "validating" ? (
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
@@ -673,13 +898,40 @@ export default function NihiliumVault() {
                           Validating...
                         </span>
                       ) : (
-                        "Unseal with Shard"
+                        "Unseal Secret"
                       )}
                     </button>
-                  </>
-                )}
 
-                <StatusLine status={unsealStatus} message={unsealMsg} />
+                    {unsealStatus === "required_action" && (
+                      <div
+                        style={{
+                          marginTop: 14,
+                          marginBottom: 4,
+                          padding: "10px 12px",
+                          borderRadius: 7,
+                          border: "1px solid rgba(255,197,66,0.6)",
+                          background: "rgba(255,197,66,0.18)",
+                          fontFamily: SANS,
+                          fontSize: 12,
+                          color: "#5f4300",
+                          textAlign: "left",
+                        }}
+                      >
+                        <strong style={{ fontWeight: 700 }}>Action required:</strong>{" "}
+                        Reply to the recovery email from Nihilium to continue unsealing.
+                      </div>
+                    )}
+
+                    <StatusLine status={unsealStatus} message={unsealMsg} />
+                  </>
+                ) : (
+                  <button
+                    onClick={handleUnsealAnother}
+                    style={btnPrimary(false)}
+                  >
+                    Unseal another secret
+                  </button>
+                )}
 
                 {/* Recovered value */}
                 {recoveredValue && unsealStatus === "unsealed" && (
@@ -764,6 +1016,34 @@ export default function NihiliumVault() {
         </div>
       </main>
 
+      {/* Warning */}
+      <div
+        style={{
+          width: "100%",
+          maxWidth: 460,
+          margin: "20px auto 0",
+          padding: "12px 16px",
+          background: "rgba(255, 197, 66, 0.1)",
+          border: "1px solid rgba(255, 197, 66, 0.3)",
+          borderRadius: 7,
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+        }}
+      >
+        <AlertTriangle size={16} style={{ color: "#886400", flexShrink: 0 }} />
+        <span
+          style={{
+            fontFamily: SANS,
+            fontSize: 12,
+            color: "#886400",
+            fontWeight: 500,
+          }}
+        >
+          This is a demo app, do not store sensitive secrets
+        </span>
+      </div>
+
       {/* Footer */}
       <footer
         style={{
@@ -776,16 +1056,65 @@ export default function NihiliumVault() {
           letterSpacing: "0.02em",
         }}
       >
-        Powered by Nihilium Protocol ·{" "}
-        <a
-          href="https://nihilium.io"
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{ color: C.textMid, textDecoration: "none", borderBottom: `1px solid ${C.divider}` }}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 8,
+            flexWrap: "wrap",
+          }}
         >
-          nihilium.io
-        </a>
+          <span>
+            Powered by Nihilium Protocol ·{" "}
+            <a
+              href="https://nihilium.io"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: C.textMid, textDecoration: "none", borderBottom: `1px solid ${C.divider}` }}
+            >
+              nihilium.io
+            </a>
+          </span>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <a
+              href="https://x.com/nihiliumio"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                color: C.textMuted,
+                textDecoration: "none",
+                display: "flex",
+                alignItems: "center",
+                transition: "color 0.2s",
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.color = C.textMid)}
+              onMouseLeave={(e) => (e.currentTarget.style.color = C.textMuted)}
+            >
+              <X size={14} />
+            </a>
+            <a
+              href="https://www.linkedin.com/company/nihilium"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                color: C.textMuted,
+                textDecoration: "none",
+                display: "flex",
+                alignItems: "center",
+                transition: "color 0.2s",
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.color = C.textMid)}
+              onMouseLeave={(e) => (e.currentTarget.style.color = C.textMuted)}
+            >
+              <Linkedin size={14} />
+            </a>
+          </span>
+        </div>
       </footer>
+
+      {/* About Modal */}
+      <AboutModal isOpen={showAboutModal} onClose={() => setShowAboutModal(false)} />
     </div>
   );
 }

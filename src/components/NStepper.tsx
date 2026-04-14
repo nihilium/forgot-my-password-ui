@@ -21,7 +21,9 @@ export function NStepper({ label, value, onChange, min = 1, max = 5, hint }: NSt
             <button
               key={v}
               onClick={() => onChange(v)}
+              disabled={true}
               style={{
+                
                 width: 42,
                 height: 38,
                 background: active ? C.btnPrimary : C.inputBg,
@@ -36,6 +38,7 @@ export function NStepper({ label, value, onChange, min = 1, max = 5, hint }: NSt
                 transition: "all 0.15s",
                 position: "relative",
                 zIndex: active ? 1 : 0,
+                
               }}
             >
               {v}

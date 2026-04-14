@@ -8,9 +8,10 @@ interface NSelectProps {
   onChange: (value: string) => void;
   options: SelectOption[];
   hint?: string;
+  disabled?: boolean;
 }
 
-export function NSelect({ label, value, onChange, options, hint }: NSelectProps) {
+export function NSelect({ label, value, onChange, options, hint, disabled = false }: NSelectProps) {
   const [focused, setFocused] = useState(false);
 
   return (
@@ -21,6 +22,7 @@ export function NSelect({ label, value, onChange, options, hint }: NSelectProps)
         onChange={(e) => onChange(e.target.value)}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
+        disabled={disabled}
         style={{
           width: "100%",
           background: C.inputBg,

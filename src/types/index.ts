@@ -3,6 +3,7 @@ export type SealStatus = "idle" | "sealing" | "sealed" | "failed";
 export type UnsealStatus =
   | "idle"
   | "sending"
+  | "required_action"
   | "awaiting"
   | "validating"
   | "unsealed"

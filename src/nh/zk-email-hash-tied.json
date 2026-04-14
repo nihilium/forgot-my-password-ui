@@ -1,0 +1,62 @@
+{
+  "name": "ZK Email Hash Tied recovery",
+  "description": "If you are reading this and interested how it works, please contact me at info@nihilium.io or follow us on X @nihilium_io and reach out.",
+  "starting_node": "UnsealOpeningModule_0",
+  "nodes": [
+    {
+      "node_id": "UnsealOpeningModule_0",
+      "module_name": "UnsealOpeningModule",
+      "public_inputs": []
+    },
+    {
+      "node_id": "ZKEmailModule_1",
+      "module_name": "ZKEmailModule",
+      "public_inputs": []
+    },
+    {
+      "node_id": "HashTieModule_2",
+      "module_name": "HashTieModule",
+      "public_inputs": []
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "UnsealOpeningModule_0_HashTieModule_2_reveal_value_tied_value",
+      "from_node_id": "UnsealOpeningModule_0",
+      "to_node_id": "HashTieModule_2",
+      "mapping": [
+        "reveal_value",
+        "tied_value"
+      ],
+      "input_type": "signal_pass"
+    },
+    {
+      "edge_id": "HashTieModule_2_ZKEmailModule_1_tied_hash_subject_value",
+      "from_node_id": "HashTieModule_2",
+      "to_node_id": "ZKEmailModule_1",
+      "mapping": [
+        "tied_hash",
+        "subject_value"
+      ],
+      "input_type": "signal_pass"
+    }
+  ],
+  "data_streams": [],
+  "forks": {
+    "root": [
+      "UnsealOpeningModule_0",
+      "HashTieModule_2",
+      "ZKEmailModule_1"
+    ]
+  },
+  "fork_list": [
+    "root"
+  ],
+  "node_to_fork_map": {
+    "UnsealOpeningModule_0": "root",
+    "ZKEmailModule_1": "root",
+    "HashTieModule_2": "root"
+  },
+  "index_counter": 3,
+  "comments": {}
+}

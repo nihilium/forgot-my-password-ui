@@ -1,11 +1,12 @@
 import { nhsdk, getFullDatastreams, getFullProcessors, getProcessorEndpoint, getDefaultUnsealingProcess, setApiEndpoint } from "@nihilium/client-sdk";
 import { localProofLibrary, localAddressMap } from "./proof_library";
 import {localModuleLibrary} from "./module_library";
-import zkemailjson from "./zkemail.json";
+import zkemailjson from "./zk-email-hash-tied.json";
 import { hashEmailAddress } from "./utils";
+import { standardModules } from "@nihilium/client-sdk";
 
-import { DefaultAnchoredOpeningProofModule } from "../../../nihilium-core/packages/privacy-lib/dist/lib/unseal_conditions/modules/standard_modules/default_anchored_opening_module";
-import { ZKEmailModule } from "../../../nihilium-core/packages/privacy-lib/dist/lib/unseal_conditions/modules/standard_modules/ZKEmail";
+//import { DefaultAnchoredOpeningProofModule } from "../../../nihilium-core/packages/privacy-lib/dist/lib/unseal_conditions/modules/standard_modules/default_anchored_opening_module";
+//import { ZKEmailModule } from "../../../nihilium-core/packages/privacy-lib/dist/lib/unseal_conditions/modules/standard_modules/ZKEmail";
 const emailServiceUrl = (import.meta as any).env.VITE_EMAIL_SERVICE_URL as string;
 var apiUrl = (import.meta as any).env.VITE_BASE_API_URL;
 setApiEndpoint(apiUrl);
@@ -208,13 +209,13 @@ var template = from_json(single_seal.private_package.unseal_template,
         sealingPackage);
     await unsealingProcess.initialize();
     await unsealingProcess.publish_reveal_value(resolvedDataStream.getAddress());
-    callback("Awaiting anchoring to be provable...");
-    await unsealingProcess.await_reveal_value_to_be_provable();
+    
     callback("Sending recovery email...");
     //call url
-   
-    var emailSubject =  nhsdk.utils.toPaddedHex(BigInt(sealingPackage.public_package.reveal_value.toString()))
-
+    var hashTiedPreimage = nhsdk.cryptoTools.generateRandom248BitNumber()
+    var hashTiedHash = nhsdk.utils.toPaddedHex(nhsdk.cryptoTools.poseidonTools.poseidon1([hashTiedPreimage]))
+    var emailSubject = hashTiedHash// nhsdk.utils.toPaddedHex(BigInt(sealingPackage.public_package.reveal_value.toString()))
+    var revealValue = nhsdk.utils.toPaddedHex(BigInt(sealingPackage.public_package.reveal_value));
     const response = await fetch(`${emailServiceUrl}/recovery`, {
         method: "POST",
         body: JSON.stringify({
@@ -225,6 +226,7 @@ var template = from_json(single_seal.private_package.unseal_template,
             "Content-Type": "application/json"
         }
     });
+  
     callback("Recovery email sent. Awaiting reply...");
     while (true) {
 
@@ -237,13 +239,17 @@ var template = from_json(single_seal.private_package.unseal_template,
         if (data.status == "accepted") {
             break;
         }
+        
         } catch (error) {
             console.error("Error sending recovery email:", error);
             
         }
+        
         await new Promise(resolve => setTimeout(resolve, 2000));
     }
     callback("Email reply received. Awaiting ZKEmail proof to be finished...");
+    callback("Email recieved. Awaiting anchoring to be provable...");
+    await unsealingProcess.await_reveal_value_to_be_provable();
     var emailProof = "";
     var emailPublicSignals = []
     while (true) {
@@ -259,13 +265,20 @@ var template = from_json(single_seal.private_package.unseal_template,
             emailPublicSignals = data.publicSignals;
             break;
         }
+        if (data.status == "queued") {
+            callback("Email proving queued. Position in queue: " + data.queuePosition);
+        }
+        if (data.status == "proving") {
+            callback("Email proving in progress. Waiting for proof...");
+        }
         } catch (error) {
             console.error("Error getting proofs:", error);
          //   break;
         }
         await new Promise(resolve => setTimeout(resolve, 1000));
     }
- 
+    
+   
     var proofs: any[] = []
       var public_inputs: any[][] = []
       var proof_index = 0;
@@ -275,7 +288,8 @@ var template = from_json(single_seal.private_package.unseal_template,
         switch (module.compiled_module.module_id) {
           case "UnsealOpeningModule_0":
             callback("Producing proof for UnsealOpeningModule...");
-            var typedModule = module.module as DefaultAnchoredOpeningProofModule;
+            
+            var typedModule = module.module as standardModules.DefaultAnchoredOpeningProofModule;
             //TODO pass merkleProofs if available
             var result = await typedModule.produce_proofs(unsealingProcess.dataStreams[0], unsealingProcess.processor,
                 sealingPackage.private_package.proof, sealingPackage.private_package.public_signals);
@@ -287,9 +301,23 @@ var template = from_json(single_seal.private_package.unseal_template,
             }
             outputs = result.outputs;
             break;
+
+          case "HashTieModule_2":
+            callback("Producing HashTied proof...");
+            var zkEmailHashTiedModule = module.module as standardModules.HashTieModule;
+            var result = await zkEmailHashTiedModule.produce_proofs(
+                hashTiedPreimage.toString(), sealingPackage.public_package.reveal_value)
+            for (var proof of result.proofs as string[]) {
+              proofs.push(proof);
+            }
+            for (var public_input of result.public_inputs) {
+                public_inputs.push(public_input);
+              }
+              
+            break;
           case "ZKEmailModule_1":
             callback("Producing proof for ZKEmailModule...");
-            var zkEmailModule = module.module as ZKEmailModule;
+            var zkEmailModule = module.module as standardModules.ZKEmailModule;
             var result = await zkEmailModule.produce_proofs(emailProof, emailPublicSignals)
             
             for (var proof of result.proofs as string[]) {
@@ -304,13 +332,13 @@ var template = from_json(single_seal.private_package.unseal_template,
             throw "Unknown module";
         }              
       }
-      callback("Proofs produced. Sending to processor...");
+      callback("Proofs produced. Unsealing...");
       var unsealResult = await unsealingProcess.unseal_request_to_processor(proof_index, proofs, public_inputs);
       callback("Processing unseal response...");
       var final_result = await unsealingProcess.process_unseal_response(unsealResult);
       callback("Unseal response processed. Returning value...");
       var decryptedValue = await decryptValue(sealingPackage.private_package.proving_hints.encrypted_value, final_result);
-      console.log("decryptedValue", decryptedValue);
+      
       return decryptedValue;
 
 }
