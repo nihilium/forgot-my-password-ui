@@ -4,11 +4,13 @@ import {localModuleLibrary} from "./module_library";
 import zkemailjson from "./zk-email-hash-tied.json";
 import { hashEmailAddress } from "./utils";
 import { standardModules } from "@nihilium/client-sdk";
+var NihiliumPaymentProviderClientAPIKEY_DO_NOT_USE = nhsdk.NihiliumPaymentProviderClientAPIKEY_DO_NOT_USE;
 
 //import { DefaultAnchoredOpeningProofModule } from "../../../nihilium-core/packages/privacy-lib/dist/lib/unseal_conditions/modules/standard_modules/default_anchored_opening_module";
 //import { ZKEmailModule } from "../../../nihilium-core/packages/privacy-lib/dist/lib/unseal_conditions/modules/standard_modules/ZKEmail";
 const emailServiceUrl = (import.meta as any).env.VITE_EMAIL_SERVICE_URL as string;
 var apiUrl = (import.meta as any).env.VITE_BASE_API_URL;
+console.log(apiUrl);
 setApiEndpoint(apiUrl);
 /**
  * 
@@ -125,7 +127,7 @@ export var ZKEmailCollection = new nhsdk.UnsealConditionCollectionTypes.UnsealCo
     "ZKEmailCollection", "", localProofLibrary, localModuleLibrary);
     ZKEmailCollection.import_from_json(zkemailjson);
     //TODO ugly hack needs to come from the file
-    ZKEmailCollection.add_data_stream("datastream", "UnsealOpeningModule_0", "top_level_merkle_root");
+    ZKEmailCollection.add_data_stream("datastream", "UnsealOpeningModule_0", "dual_merkle_root");
 
 
 
@@ -146,15 +148,21 @@ export async function getZKEmailSealingProcess(): Promise<nhsdk.ClientSingleShar
 
     const resolvedDataStream = new nhsdk.DataStreamClient(dataStream.getUrl());
     await resolvedDataStream.initialize();
-    const resolvedProcessorEndpoint = await getProcessorEndpoint(processorEndpoint.url);
+    // const resolvedProcessorEndpoint = await getProcessorEndpoint(processorEndpoint.url);
+    var API_KEY = "nih_633637bc3db10469c3951832ffe52c9113f3fd71bedc964f76b3a947c7e44bcb"
+      
+      // console.log(merkleTreeContractAddress);
+      
+      const paymentProvider = new NihiliumPaymentProviderClientAPIKEY_DO_NOT_USE(
+        apiUrl, API_KEY);
     // const seal = await ZKEmailTemplate.compile({
     //     "ZKEmailModule_1:email_address_hash": BigInt(hashEmailAddress(email)),
     // }, {
     //     "datastream" : datastreams[0].getAddress(),
     // });
 
-    const sealingProcess = new nhsdk.ClientSingleShareSealingProcess(resolvedProcessorEndpoint, 
-        [resolvedDataStream], ZKEmailTemplate);
+    const sealingProcess = new nhsdk.ClientSingleShareSealingProcess(processorEndpoint, 
+        [resolvedDataStream], ZKEmailTemplate,{}, paymentProvider);
     
     return sealingProcess;
 }

@@ -36,8 +36,6 @@ import { unsealZKEmail } from "../nh/zkemailcollection";
 import { getZKEmailSealingPackage } from "../nh/zkemailcollection";
 import logo from "../logo.webp";
 
-preload_circuits();
-
 function hexId(): string {
   return (
     "0x" +
@@ -76,6 +74,22 @@ export default function NihiliumVault() {
   const [unsealEmailFocus, setUnsealEmailFocus] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
   const [hasStoredPackage, setHasStoredPackage] = useState(false);
+  const [circuitsReady, setCircuitsReady] = useState(false);
+  const [circuitsLoadError, setCircuitsLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    preload_circuits()
+      .then(() => {
+        if (!cancelled) setCircuitsReady(true);
+      })
+      .catch((e) => {
+        if (!cancelled) setCircuitsLoadError(e?.message ?? "Failed to load proving keys");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (pipelineRef.current) {
@@ -110,7 +124,7 @@ export default function NihiliumVault() {
   }, [mode, shardFile, recoveredValue, checkStoredPackage]);
 
   const handleSeal = async () => {
-    if (!sealedValue.trim() || !email.trim()) return;
+    if (!circuitsReady || !sealedValue.trim() || !email.trim()) return;
     setSealStatus("sealing");
     setSealMsg("Generating seal")
     const sealingPackage = await getZKEmailSealingPackage(email, sealedValue);
@@ -580,18 +594,49 @@ export default function NihiliumVault() {
                 {/* Seal Button */}
                 <button
                   onClick={handleSeal}
-                  disabled={!sealedValue.trim() || !email.trim() || sealStatus === "sealing"}
-                  style={btnPrimary(!sealedValue.trim() || !email.trim() || sealStatus === "sealing")}
+                  disabled={
+                    !circuitsReady ||
+                    !!circuitsLoadError ||
+                    !sealedValue.trim() ||
+                    !email.trim() ||
+                    sealStatus === "sealing"
+                  }
+                  style={btnPrimary(
+                    !circuitsReady ||
+                      !!circuitsLoadError ||
+                      !sealedValue.trim() ||
+                      !email.trim() ||
+                      sealStatus === "sealing"
+                  )}
                 >
                   {sealStatus === "sealing" ? (
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                       <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} />{" "}
                       Sealing...
                     </span>
+                  ) : !circuitsReady && !circuitsLoadError && email.trim() ? (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                      <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} />{" "}
+                      Loading proving keys...
+                    </span>
                   ) : (
                     "Seal"
                   )}
                 </button>
+
+                {circuitsLoadError && (
+                  <p
+                    style={{
+                      marginTop: 10,
+                      fontFamily: SANS,
+                      fontSize: 12,
+                      color: C.error,
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    {circuitsLoadError}
+                  </p>
+                )}
 
                 {sealStatus === "sealed" && (
                   <div
