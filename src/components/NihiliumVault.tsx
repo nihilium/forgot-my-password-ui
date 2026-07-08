@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import pkg from "../../package.json";
 import {
   Eye,
   EyeOff,
@@ -1155,6 +1156,9 @@ export default function NihiliumVault() {
               <Linkedin size={14} />
             </a>
           </span>
+        </div>
+        <div style={{ marginTop: 6, fontSize: 10, color: C.textMuted, opacity: 0.6, letterSpacing: "0.04em" }}>
+          v{pkg.version}
         </div>
       </footer>
 
