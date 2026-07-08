@@ -149,7 +149,7 @@ export async function getZKEmailSealingProcess(): Promise<nhsdk.ClientSingleShar
     const resolvedDataStream = new nhsdk.DataStreamClient(dataStream.getUrl());
     await resolvedDataStream.initialize();
     // const resolvedProcessorEndpoint = await getProcessorEndpoint(processorEndpoint.url);
-    var API_KEY = "nih_633637bc3db10469c3951832ffe52c9113f3fd71bedc964f76b3a947c7e44bcb"
+    var API_KEY = (import.meta as any).env.VITE_API_KEY;
       
       // console.log(merkleTreeContractAddress);
       
