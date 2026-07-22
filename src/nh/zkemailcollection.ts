@@ -1,5 +1,6 @@
-import { nhsdk, getFullDatastreams, getFullProcessors, getProcessorEndpoint, getDefaultUnsealingProcess, setApiEndpoint } from "@nihilium/client-sdk";
+import { nhsdk,collection_from_json, getFullDatastreams, getFullProcessors, getProcessorEndpoint, getDefaultUnsealingProcess, setApiEndpoint } from "@nihilium/client-sdk";
 import { localProofLibrary, localAddressMap } from "./proof_library";
+
 import {localModuleLibrary} from "./module_library";
 import zkemailjson from "./zk-email-hash-tied.json";
 import { hashEmailAddress } from "./utils";
@@ -12,6 +13,7 @@ const emailServiceUrl = (import.meta as any).env.VITE_EMAIL_SERVICE_URL as strin
 var apiUrl = (import.meta as any).env.VITE_BASE_API_URL;
 console.log(apiUrl);
 setApiEndpoint(apiUrl);
+
 /**
  * 
  * Converts a bigint to a Uint8Array for use as a cryptographic key
@@ -123,7 +125,7 @@ export async function decryptValue(
     return decoder.decode(plaintext);
 }
 
-export var ZKEmailCollection = new nhsdk.UnsealConditionCollectionTypes.UnsealConditionCollection(
+export var ZKEmailCollection = new nhsdk.types.UnsealConditionCollection(
     "ZKEmailCollection", "", localProofLibrary, localModuleLibrary);
     ZKEmailCollection.import_from_json(zkemailjson);
     //TODO ugly hack needs to come from the file
@@ -173,7 +175,7 @@ export async function getZKEmailSealingProcess(): Promise<nhsdk.ClientSingleShar
 
 
 
-export async function getZKEmailSealingPackage(email: string, value: string): Promise<nhsdk.protocolTypes.SingleSealStoragePackage>{
+export async function getZKEmailSealingPackage(email: string, value: string): Promise<nhsdk.types.SingleSealStoragePackage>{
     const sealingProcess = await getZKEmailSealingProcess();
     const newSecret = nhsdk.cryptoTools.generateRandom248BitNumber()
     const metadataRoot = nhsdk.cryptoTools.generateRandom248BitNumber()
@@ -195,7 +197,7 @@ export async function getZKEmailSealingPackage(email: string, value: string): Pr
 }
 
 
-export async function unsealZKEmail(sealingPackage: nhsdk.protocolTypes.SingleSealStoragePackage, 
+export async function unsealZKEmail(sealingPackage: nhsdk.types.SingleSealStoragePackage, 
     callback:(update:String ) => void): Promise<string> {
         var dataStreams = await getFullDatastreams();
         
@@ -203,7 +205,7 @@ export async function unsealZKEmail(sealingPackage: nhsdk.protocolTypes.SingleSe
         await resolvedDataStream.initialize();
         var processorEndpoints = await getFullProcessors();
         var processorEndpoint = processorEndpoints[0];
-        var template =nhsdk.CollectionTemplateTypes.from_json(sealingPackage.private_package.unseal_template, localProofLibrary, localModuleLibrary)
+        var template = collection_from_json(sealingPackage.private_package.unseal_template, localProofLibrary, localModuleLibrary)
         /*
 var template = from_json(single_seal.private_package.unseal_template, 
       new StandardProofLibrary(), new StandardModuleLibrary());
