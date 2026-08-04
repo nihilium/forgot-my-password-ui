@@ -18,7 +18,13 @@ export const C = {
   hover: "rgba(0,0,0,0.03)",
   error: "#c0392b",
   errorBg: "rgba(192,57,43,0.06)",
+  // successBg is the neutral "finished" panel used by StatusLine; `success` is the green used for the
+  // affirmative marks (an eligible recovery domain), which the neutral tone cannot carry.
   successBg: "rgba(45,52,54,0.06)",
+  success: "#1e8449",
+  successTint: "rgba(30,132,73,0.07)",
+  warning: "#a9761a",
+  warningBg: "rgba(169,118,26,0.07)",
   divider: "rgba(45,52,54,0.08)",
 } as const;
 

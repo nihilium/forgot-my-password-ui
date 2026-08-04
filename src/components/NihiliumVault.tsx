@@ -23,6 +23,7 @@ import { C, SANS, MONO, globalCSS, labelStyle } from "../constants/theme";
 import { NSelect } from "./NSelect";
 import { NStepper } from "./NStepper";
 import { StatusLine } from "./StatusLine";
+import { SealProgress, type SealProgressValue } from "./SealProgress";
 import { AboutModal } from "./AboutModal";
 import type {
   SealStatus,
@@ -33,8 +34,9 @@ import type {
 } from "../types";
 
 import { nhsdk, preload_circuits } from "@nihilium/client-sdk";
-import { unsealZKEmail } from "../nh/zkemailcollection";
-import { getZKEmailSealingPackage } from "../nh/zkemailcollection";
+import { unsealZKEmail, ZKEmailUnsealPhase } from "../nh/zkemailcollection";
+import { getZKEmailSeal } from "../nh/zkemailcollection";
+import { useEmailDomainCheck, REGISTER_EMAIL } from "../nh/useEmailDomainCheck";
 import logo from "../logo.webp";
 
 function hexId(): string {
@@ -52,9 +54,10 @@ export default function NihiliumVault() {
   const [pipelineOpen, setPipelineOpen] = useState(false);
   const [timelock, setTimelock] = useState<TimelockOption>("none");
   const [revWindow, setRevWindow] = useState<RevWindowOption>("none");
-  const [threshold, setThreshold] = useState(1);
+  const [threshold, setThreshold] = useState(3);
   const [sealStatus, setSealStatus] = useState<SealStatus>("idle");
   const [sealMsg, setSealMsg] = useState("");
+  const [sealProgress, setSealProgress] = useState<SealProgressValue | null>(null);
 
   const [unsealMethod, setUnsealMethod] = useState<UnsealMethod>("email");
   const [unsealEmail, setUnsealEmail] = useState("");
@@ -69,7 +72,7 @@ export default function NihiliumVault() {
   const fileRef = useRef<HTMLInputElement>(null);
   const pipelineRef = useRef<HTMLDivElement>(null);
   const [pipelineHeight, setPipelineHeight] = useState(0);
-  const [sealingPackage, setSealingPackage] = useState<nhsdk.protocolTypes.SingleSealStoragePackage | null>(null);
+  const [sealingPackage, setSealingPackage] = useState<nhsdk.types.NihiliumSeal | null>(null);
   const [emailFocus, setEmailFocus] = useState(false);
   const [valueFocus, setValueFocus] = useState(false);
   const [unsealEmailFocus, setUnsealEmailFocus] = useState(false);
@@ -124,11 +127,37 @@ export default function NihiliumVault() {
     }
   }, [mode, shardFile, recoveredValue, checkStoredPackage]);
 
+  // Whether this address can be recovered at all. Checked here, before sealing, because it is the only
+  // moment it helps: a seal against an unprovable domain is a vault nobody can ever open.
+  const domainCheck = useEmailDomainCheck(email);
+
+  // One expression, used by both `disabled` and the button styling — they were duplicated verbatim and
+  // could drift into a button that looks enabled but does nothing.
+  const sealDisabled =
+    !circuitsReady ||
+    !!circuitsLoadError ||
+    !sealedValue.trim() ||
+    !email.trim() ||
+    domainCheck.blocking ||
+    sealStatus === "sealing";
+
   const handleSeal = async () => {
-    if (!circuitsReady || !sealedValue.trim() || !email.trim()) return;
+    if (sealDisabled) return;
     setSealStatus("sealing");
     setSealMsg("Generating seal")
-    const sealingPackage = await getZKEmailSealingPackage(email, sealedValue);
+    setSealProgress({ message: "Preparing...", completed: 0, total: threshold * 2 + 2 });
+    const sealingPackage = await getZKEmailSeal(email, sealedValue, {
+      threshold,
+      // Sealing is one ZK proof per processor; the bar is the only sign it is still moving.
+      onSealProgress: (event) =>
+        setSealProgress((prev) => ({
+          message: prev?.message ?? "Sealing...",
+          completed: event.completed,
+          total: event.total,
+        })),
+      onProgress: (message) => setSealProgress((prev) => (prev ? { ...prev, message } : prev)),
+    });
+    setSealProgress(null);
     setSealStatus("sealed");
     console.log("sealingPackage", sealingPackage);
     setSealingPackage(sealingPackage);
@@ -188,15 +217,16 @@ export default function NihiliumVault() {
     setUnsealMsg("Validating recovery shard...");
     setRecoveredValue("");
     try {
-      const result = await unsealZKEmail(sealingPackage, (newMessage: string) => {
-        if(newMessage == "Recovery email sent. Awaiting reply..."){
-          setUnsealMsg(newMessage);
-          setUnsealStatus("required_action");
-        }else{
-          setUnsealMsg(newMessage);
-        }
-        
-      });
+      const result = await unsealZKEmail(
+        sealingPackage,
+        (newMessage: string) => setUnsealMsg(newMessage),
+        // The phase is the stable signal to drive UI from; the progress text may be reworded.
+        (phase) => {
+          if (phase === ZKEmailUnsealPhase.AwaitingEmailReply) {
+            setUnsealStatus("required_action");
+          }
+        },
+      );
       setUnsealStatus("unsealed");
       setUnsealMsg("Unsealed successfully");
       setRecoveredValue(result);
@@ -220,7 +250,7 @@ export default function NihiliumVault() {
   const loadSealingPackage = async (file: File) => {
     try {
       const text = await file.text();
-      const packageData = JSON.parse(text) as nhsdk.protocolTypes.SingleSealStoragePackage;
+      const packageData = JSON.parse(text) as nhsdk.types.NihiliumSeal;
       setSealingPackage(packageData);
       setUnsealStatus("idle");
       setUnsealMsg("");
@@ -238,7 +268,7 @@ export default function NihiliumVault() {
         setHasStoredPackage(false);
         return;
       }
-      const packageData = JSON.parse(stored) as nhsdk.protocolTypes.SingleSealStoragePackage;
+      const packageData = JSON.parse(stored) as nhsdk.types.NihiliumSeal;
       setSealingPackage(packageData);
       setUnsealStatus("idle");
       setUnsealMsg("");
@@ -290,6 +320,22 @@ export default function NihiliumVault() {
     outline: "none",
     transition: "all 0.2s",
     boxShadow: focused ? `0 0 0 3px ${C.inputFocusShadow}` : "none",
+  });
+
+  /** The verdict panel under the recovery-email field; colour carries the severity. */
+  const domainNoticeStyle = (color: string, background: string): React.CSSProperties => ({
+    display: "flex",
+    alignItems: "flex-start",
+    gap: 7,
+    marginTop: 8,
+    padding: "9px 11px",
+    borderRadius: 7,
+    background,
+    border: `1px solid ${color}22`,
+    fontFamily: SANS,
+    fontSize: 12,
+    lineHeight: 1.5,
+    color,
   });
 
   const btnPrimary = (disabled: boolean): React.CSSProperties => ({
@@ -470,9 +516,126 @@ export default function NihiliumVault() {
                       onFocus={() => setEmailFocus(true)}
                       onBlur={() => setEmailFocus(false)}
                       placeholder="you@example.com"
-                      style={{ ...inputBase(emailFocus), paddingLeft: 38 }}
+                      style={{ ...inputBase(emailFocus), paddingLeft: 38, paddingRight: 38 }}
                     />
+                    {/* Recoverability verdict, in the field itself so it reads as part of the address. */}
+                    <span
+                      style={{
+                        position: "absolute",
+                        right: 14,
+                        top: "50%",
+                        transform: "translateY(-50%)",
+                        display: "flex",
+                        alignItems: "center",
+                      }}
+                    >
+                      {domainCheck.state === "checking" ? (
+                        <Loader2
+                          size={14}
+                          style={{ animation: "spin 1s linear infinite", color: C.textDim }}
+                        />
+                      ) : domainCheck.state === "eligible" ? (
+                        <Check size={15} style={{ color: C.success }} />
+                      ) : domainCheck.state === "unsupported" ? (
+                        <X size={15} style={{ color: C.error }} />
+                      ) : domainCheck.state === "needs_registration" ||
+                        domainCheck.state === "unverified" ? (
+                        <AlertTriangle size={14} style={{ color: C.warning }} />
+                      ) : null}
+                    </span>
                   </div>
+
+                  {domainCheck.state === "unsupported" && (
+                    <div style={domainNoticeStyle(C.error, C.errorBg)}>
+                      <X size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <span>
+                        <strong style={{ fontWeight: 600 }}>{domainCheck.domain}</strong> is not
+                        eligible for recovery — Nihilium cannot prove emails from this domain, so a
+                        seal made against it could never be opened.
+                      </span>
+                    </div>
+                  )}
+
+                  {domainCheck.state === "needs_registration" && (
+                    <div style={domainNoticeStyle(C.warning, C.warningBg)}>
+                      <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <span>
+                        <strong style={{ fontWeight: 600 }}>{domainCheck.domain}</strong> is not
+                        registered yet. Send any email from this address to{" "}
+                        <a
+                          href={`mailto:${REGISTER_EMAIL}`}
+                          style={{ color: C.warning, fontWeight: 600 }}
+                        >
+                          {REGISTER_EMAIL}
+                        </a>{" "}
+                        so its DKIM key can be recorded, then{" "}
+                        <button
+                          onClick={domainCheck.recheck}
+                          style={{
+                            background: "none",
+                            border: "none",
+                            padding: 0,
+                            font: "inherit",
+                            color: C.warning,
+                            fontWeight: 600,
+                            textDecoration: "underline",
+                            cursor: "pointer",
+                          }}
+                        >
+                          check again
+                        </button>
+                        .
+                      </span>
+                    </div>
+                  )}
+
+                  {domainCheck.state === "unverified" && (
+                    // All flags false: the registry found no DKIM record. Not a refusal, but recovery
+                    // would be a guess, so it is not offered as if it were safe.
+                    <div style={domainNoticeStyle(C.warning, C.warningBg)}>
+                      <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <span>
+                        No DKIM record found for{" "}
+                        <strong style={{ fontWeight: 600 }}>{domainCheck.domain}</strong>, so recovery
+                        cannot be guaranteed. Send any email from this address to{" "}
+                        <a
+                          href={`mailto:${REGISTER_EMAIL}`}
+                          style={{ color: C.warning, fontWeight: 600 }}
+                        >
+                          {REGISTER_EMAIL}
+                        </a>{" "}
+                        and{" "}
+                        <button
+                          onClick={domainCheck.recheck}
+                          style={{
+                            background: "none",
+                            border: "none",
+                            padding: 0,
+                            font: "inherit",
+                            color: C.warning,
+                            fontWeight: 600,
+                            textDecoration: "underline",
+                            cursor: "pointer",
+                          }}
+                        >
+                          check again
+                        </button>
+                        , or use an email address at another domain.
+                      </span>
+                    </div>
+                  )}
+
+                  {domainCheck.state === "error" && (
+                    // Deliberately not blocking: an unreachable registry is not evidence that the
+                    // domain is ineligible, and refusing to seal on it would make an outage fatal.
+                    <div style={domainNoticeStyle(C.textMuted, "rgba(45,52,54,0.04)")}>
+                      <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <span>
+                        Could not check whether {domainCheck.domain} is recoverable. You can still
+                        seal, but the address has not been verified.
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Condition Pipeline */}
@@ -595,20 +758,8 @@ export default function NihiliumVault() {
                 {/* Seal Button */}
                 <button
                   onClick={handleSeal}
-                  disabled={
-                    !circuitsReady ||
-                    !!circuitsLoadError ||
-                    !sealedValue.trim() ||
-                    !email.trim() ||
-                    sealStatus === "sealing"
-                  }
-                  style={btnPrimary(
-                    !circuitsReady ||
-                      !!circuitsLoadError ||
-                      !sealedValue.trim() ||
-                      !email.trim() ||
-                      sealStatus === "sealing"
-                  )}
+                  disabled={sealDisabled}
+                  style={btnPrimary(sealDisabled)}
                 >
                   {sealStatus === "sealing" ? (
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
@@ -661,7 +812,10 @@ export default function NihiliumVault() {
                   </div>
                 )}
 
-                <StatusLine status={sealStatus} message={sealMsg} />
+                <SealProgress value={sealProgress} />
+
+                {/* The progress bar carries the detail while sealing; this is the before/after line. */}
+                {!sealProgress && <StatusLine status={sealStatus} message={sealMsg} />}
 
                 <div
                   style={{
@@ -894,7 +1048,7 @@ export default function NihiliumVault() {
                         )}
                       </div>
                     )}
-                    {sealingPackage?.private_package?.proving_hints?.email && (
+                    {sealingPackage?.shared_proving_hints?.email && (
                       <div
                         style={{
                           marginBottom: 16,
@@ -916,7 +1070,7 @@ export default function NihiliumVault() {
                             fontWeight: 500,
                           }}
                         >
-                          {sealingPackage.private_package.proving_hints.email}
+                          {sealingPackage.shared_proving_hints.email}
                         </span>
                       </div>
                     )}

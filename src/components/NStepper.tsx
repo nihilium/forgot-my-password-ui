@@ -7,9 +7,10 @@ interface NStepperProps {
   min?: number;
   max?: number;
   hint?: string;
+  disabled?: boolean;
 }
 
-export function NStepper({ label, value, onChange, min = 1, max = 5, hint }: NStepperProps) {
+export function NStepper({ label, value, onChange, min = 1, max = 5, hint, disabled = false }: NStepperProps) {
   return (
     <div style={{ marginBottom: 18 }}>
       <label style={labelStyle}>{label}</label>
@@ -21,9 +22,9 @@ export function NStepper({ label, value, onChange, min = 1, max = 5, hint }: NSt
             <button
               key={v}
               onClick={() => onChange(v)}
-              disabled={true}
+              disabled={disabled}
               style={{
-                
+
                 width: 42,
                 height: 38,
                 background: active ? C.btnPrimary : C.inputBg,
@@ -32,7 +33,7 @@ export function NStepper({ label, value, onChange, min = 1, max = 5, hint }: NSt
                 fontFamily: MONO,
                 fontSize: 13,
                 fontWeight: 600,
-                cursor: "pointer",
+                cursor: disabled ? "not-allowed" : "pointer",
                 borderRadius: i === 0 ? "7px 0 0 7px" : i === max - min ? "0 7px 7px 0" : 0,
                 marginLeft: i > 0 ? -1 : 0,
                 transition: "all 0.15s",
