@@ -1,0 +1,65 @@
+{
+  "name": "My Unseal Conditions",
+  "description": "Visual editor for unseal conditions",
+  "starting_node": "UnsealOpeningModule_0",
+  "nodes": [
+    {
+      "node_id": "UnsealOpeningModule_0",
+      "module_name": "UnsealOpeningModule",
+      "public_inputs": []
+    },
+    {
+      "node_id": "HashTieModule_1",
+      "module_name": "HashTieModule",
+      "public_inputs": []
+    },
+    {
+      "node_id": "ZKPassportBirthdateModule_4",
+      "module_name": "ZKPassportBirthdateModule",
+      "public_inputs": []
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "HashTieModule_1_ZKPassportBirthdateModule_4_tied_hash_random_value",
+      "from_node_id": "HashTieModule_1",
+      "to_node_id": "ZKPassportBirthdateModule_4",
+      "mapping": [
+        "tied_hash",
+        "random_value"
+      ],
+      "input_type": "signal_pass"
+    },
+    {
+      "edge_id": "UnsealOpeningModule_0_HashTieModule_1_metadata_root_hash_tied_value",
+      "from_node_id": "UnsealOpeningModule_0",
+      "to_node_id": "HashTieModule_1",
+      "mapping": [
+        "metadata_root_hash",
+        "tied_value"
+      ],
+      "input_type": "signal_pass"
+    }
+  ],
+  "data_streams": [],
+  "forks": {
+    "root": [
+      "UnsealOpeningModule_0",
+      "HashTieModule_1",
+      "ZKPassportBirthdateModule_4"
+    ]
+  },
+  "fork_list": [
+    "root"
+  ],
+  "node_to_fork_map": {
+    "UnsealOpeningModule_0": "root",
+    "HashTieModule_1": "root",
+    "ZKPassportBirthdateModule_4": "root"
+  },
+  "index_counter": 5,
+  "comments": {},
+  "named_forks": {
+    "Main": 0
+  }
+}

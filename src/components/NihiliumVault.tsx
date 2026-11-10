@@ -1,4 +1,15 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { PassportIdentity } from "./PassportIdentity";
+import { ZKPassportStep } from "./ZKPassportStep";
+import {
+  detectCondition,
+  getZKPassportSeal,
+  identityError,
+  unsealZKPassport,
+  ZKPassportUnsealPhase,
+  type PassportIdentity as Identity,
+  type PassportVerifierParameters,
+} from "../nh/zkpassportcollection";
 import pkg from "../../package.json";
 import {
   Eye,
@@ -33,11 +44,21 @@ import type {
   RevWindowOption,
 } from "../types";
 
-import { nhsdk, preload_circuits } from "@nihilium/client-sdk";
+import { nhsdk, preload_circuits, setProverBackend } from "@nihilium/client-sdk";
+import type { ProverBackendName } from "@nihilium/client-sdk";
 import { unsealZKEmail, ZKEmailUnsealPhase } from "../nh/zkemailcollection";
 import { getZKEmailSeal } from "../nh/zkemailcollection";
 import { useEmailDomainCheck, REGISTER_EMAIL } from "../nh/useEmailDomainCheck";
 import logo from "../logo.webp";
+
+// Groth16 prover: arkworks by default, ?prover=snarkjs to compare. Set before preload_circuits()
+// so the selected backend is the one warmed up. arkworks runs multi-threaded only when the page is
+// cross-origin isolated (npm run dev:mt / preview:mt), otherwise single-threaded.
+const PROVER: ProverBackendName =
+  new URLSearchParams(window.location.search).get("prover") === "snarkjs" ? "snarkjs" : "arkworks";
+setProverBackend(PROVER);
+const PROVER_LABEL =
+  PROVER === "arkworks" ? `arkworks · ${window.crossOriginIsolated ? "multi-thread" : "single-thread"}` : "snarkjs";
 
 function hexId(): string {
   return (
@@ -46,15 +67,26 @@ function hexId(): string {
   );
 }
 
+// Hide the email/passport recovery-method selector (email is the default) until ZKPassport ships.
+const SHOW_RECOVERY_METHOD = false;
+
 export default function NihiliumVault() {
   const [mode, setMode] = useState<"seal" | "unseal">("seal");
   const [showValue, setShowValue] = useState(false);
   const [sealedValue, setSealedValue] = useState("");
   const [email, setEmail] = useState("");
+  // Which condition a new seal is gated on. Recovery does not get a matching selector: both paths
+  // start by loading a .nh file, and the file already says which condition it carries.
+  const [sealMethod, setSealMethod] = useState<"email" | "passport">("email");
+  const [identity, setIdentity] = useState<Identity>({ birthdate: "", firstname: "", lastname: "" });
+  // Set once a passport recovery knows what the proof must bind to, which puts the QR code on screen.
+  const [passportRequest, setPassportRequest] = useState<
+    { request: Identity & { customData: string }; submit: (p: PassportVerifierParameters) => Promise<void> } | null
+  >(null);
   const [pipelineOpen, setPipelineOpen] = useState(false);
   const [timelock, setTimelock] = useState<TimelockOption>("none");
   const [revWindow, setRevWindow] = useState<RevWindowOption>("none");
-  const [threshold, setThreshold] = useState(3);
+  const [threshold, setThreshold] = useState(2);
   const [sealStatus, setSealStatus] = useState<SealStatus>("idle");
   const [sealMsg, setSealMsg] = useState("");
   const [sealProgress, setSealProgress] = useState<SealProgressValue | null>(null);
@@ -133,12 +165,15 @@ export default function NihiliumVault() {
 
   // One expression, used by both `disabled` and the button styling — they were duplicated verbatim and
   // could drift into a button that looks enabled but does nothing.
+  // A passport seal needs a complete identity instead of a recoverable address; the date is checked
+  // here rather than at seal time, because an unusable one is only discovered at recovery otherwise.
+  const passportProblem = sealMethod === "passport" ? identityError(identity) : null;
+
   const sealDisabled =
     !circuitsReady ||
     !!circuitsLoadError ||
     !sealedValue.trim() ||
-    !email.trim() ||
-    domainCheck.blocking ||
+    (sealMethod === "email" ? !email.trim() || domainCheck.blocking : !!passportProblem) ||
     sealStatus === "sealing";
 
   const handleSeal = async () => {
@@ -146,7 +181,7 @@ export default function NihiliumVault() {
     setSealStatus("sealing");
     setSealMsg("Generating seal")
     setSealProgress({ message: "Preparing...", completed: 0, total: threshold * 2 + 2 });
-    const sealingPackage = await getZKEmailSeal(email, sealedValue, {
+    const sealArgs = {
       threshold,
       // Sealing is one ZK proof per processor; the bar is the only sign it is still moving.
       onSealProgress: (event) =>
@@ -155,8 +190,12 @@ export default function NihiliumVault() {
           completed: event.completed,
           total: event.total,
         })),
-      onProgress: (message) => setSealProgress((prev) => (prev ? { ...prev, message } : prev)),
-    });
+      onProgress: (message: string) =>
+        setSealProgress((prev) => (prev ? { ...prev, message } : prev)),
+    };
+    const sealingPackage = sealMethod === "passport"
+      ? await getZKPassportSeal(identity, sealedValue, sealArgs)
+      : await getZKEmailSeal(email, sealedValue, sealArgs);
     setSealProgress(null);
     setSealStatus("sealed");
     console.log("sealingPackage", sealingPackage);
@@ -191,6 +230,7 @@ export default function NihiliumVault() {
     setSealMsg(`Secret Sealed and downloaded.`);
     setSealedValue("");
     setEmail("");
+    setIdentity({ birthdate: "", firstname: "", lastname: "" });
   };
 
   // const handleUnsealEmail = async() => {
@@ -211,29 +251,65 @@ export default function NihiliumVault() {
   //   }, 1500);
   // };
 
+  /**
+   * Recover from the loaded .nh file.
+   *
+   * Which condition it is gated on is read off the seal rather than asked of the user: both paths
+   * start by loading a file, and the file already knows. An older email seal keeps working untouched.
+   */
   const handleUnsealShard = async () => {
     if (!sealingPackage) return;
+    const condition = detectCondition(sealingPackage);
+
+    // A passport seal carries no identity, so it has to be re-entered before anything can start.
+    if (condition === "zkpassport") {
+      const problem = identityError(identity);
+      if (problem) {
+        setUnsealStatus("failed");
+        setUnsealMsg(problem);
+        return;
+      }
+    }
+
     setUnsealStatus("validating");
     setUnsealMsg("Validating recovery shard...");
     setRecoveredValue("");
     try {
-      const result = await unsealZKEmail(
-        sealingPackage,
-        (newMessage: string) => setUnsealMsg(newMessage),
-        // The phase is the stable signal to drive UI from; the progress text may be reworded.
-        (phase) => {
-          if (phase === ZKEmailUnsealPhase.AwaitingEmailReply) {
-            setUnsealStatus("required_action");
-          }
-        },
-      );
+      const result = condition === "zkpassport"
+        ? await unsealZKPassport(
+            sealingPackage,
+            identity,
+            (request, submit) => setPassportRequest({ request, submit }),
+            (message: string) => setUnsealMsg(message),
+            (phase) => {
+              if (phase === ZKPassportUnsealPhase.AwaitingPassportProof) {
+                setUnsealStatus("awaiting");
+                setUnsealMsg("Scan your passport to continue");
+              }
+              if (phase === ZKPassportUnsealPhase.Unsealing) setUnsealStatus("validating");
+            },
+          )
+        : await unsealZKEmail(
+            sealingPackage,
+            (newMessage: string) => setUnsealMsg(newMessage),
+            // The phase is the stable signal to drive UI from; the progress text may be reworded.
+            (phase) => {
+              if (phase === ZKEmailUnsealPhase.AwaitingEmailReply) {
+                setUnsealStatus("required_action");
+              }
+            },
+          );
+      setPassportRequest(null);
       setUnsealStatus("unsealed");
       setUnsealMsg("Unsealed successfully");
       setRecoveredValue(result);
     } catch (error) {
       console.error("Error unsealing:", error);
+      setPassportRequest(null);
       setUnsealStatus("failed");
-      setUnsealMsg("Failed to unseal package");
+      // The identity mismatch is the one failure the user can actually act on, so it is shown as
+      // written rather than flattened into "failed to unseal".
+      setUnsealMsg(error instanceof Error ? error.message : "Failed to unseal package");
     }
   };
 
@@ -292,6 +368,7 @@ export default function NihiliumVault() {
   };
 
   const handleUnsealAnother = () => {
+    setPassportRequest(null);
     setRecoveredValue("");
     setShardFile(null);
     setSealingPackage(null);
@@ -495,7 +572,36 @@ export default function NihiliumVault() {
                   />
                 </div>
 
+                {/* Recovery method selector hidden while ZKPassport support is in progress; flip to show it. */}
+                {SHOW_RECOVERY_METHOD && (
+                <NSelect
+                  label="Recovery method"
+                  value={sealMethod}
+                  onChange={(v) => setSealMethod(v as "email" | "passport")}
+                  options={[
+                    { value: "email", label: "Email address" },
+                    { value: "passport", label: "Passport (date of birth and name)" },
+                  ]}
+                  hint={
+                    sealMethod === "passport"
+                      ? "A passport never expires as a recovery route, but commits to who you are."
+                      : "An address you control, proven by replying to a recovery email."
+                  }
+                  disabled={sealStatus === "sealing"}
+                />
+                )}
+
+                {sealMethod === "passport" && (
+                  <PassportIdentity
+                    mode="seal"
+                    value={identity}
+                    onChange={setIdentity}
+                    disabled={sealStatus === "sealing"}
+                  />
+                )}
+
                 {/* Email */}
+                {sealMethod === "email" && (
                 <div style={{ marginBottom: 20 }}>
                   <label style={labelStyle}>Recovery Email</label>
                   <div style={{ position: "relative" }}>
@@ -637,6 +743,7 @@ export default function NihiliumVault() {
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Condition Pipeline */}
                 <div style={{ marginBottom: 22 }}>
@@ -789,6 +896,14 @@ export default function NihiliumVault() {
                     {circuitsLoadError}
                   </p>
                 )}
+
+                <p
+                  data-testid="prover-info"
+                  style={{ marginTop: 8, fontFamily: MONO, fontSize: 11, color: C.textMuted }}
+                >
+                  prover: {PROVER_LABEL}
+                  {circuitsReady ? " · ready" : circuitsLoadError ? " · failed" : " · loading"}
+                </p>
 
                 {sealStatus === "sealed" && (
                   <div
@@ -1087,10 +1202,32 @@ export default function NihiliumVault() {
                         Drop your recovery file. Generated when the package was originally sealed.
                       </p>
                     )}
+                    {/*
+                      A passport seal carries no identity, so recovery asks for it again. The same
+                      fieldset as sealing, because it is the same thing being asked for -- and asking
+                      here is what lets a typo fail locally, against the commitment, instead of after
+                      the user has already scanned.
+                    */}
+                    {sealingPackage && detectCondition(sealingPackage) === "zkpassport" && (
+                      <PassportIdentity
+                        mode="recover"
+                        value={identity}
+                        onChange={setIdentity}
+                        disabled={isProcessing(unsealStatus)}
+                      />
+                    )}
+
+                    {passportRequest && (
+                      <ZKPassportStep
+                        request={passportRequest.request}
+                        onProof={passportRequest.submit}
+                      />
+                    )}
+
                     <button
                       onClick={handleUnsealShard}
-                      disabled={!sealingPackage || isProcessing(unsealStatus)}
-                      style={btnPrimary(!sealingPackage || isProcessing(unsealStatus))}
+                      disabled={!sealingPackage || isProcessing(unsealStatus) || !!passportRequest}
+                      style={btnPrimary(!sealingPackage || isProcessing(unsealStatus) || !!passportRequest)}
                     >
                       {unsealStatus === "validating" ? (
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
