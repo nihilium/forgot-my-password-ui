@@ -13,7 +13,7 @@
     "relink": "rm -rf node_modules/@nihilium/client-sdk && npm install"
   },
   "dependencies": {
-    "@nihilium/client-sdk": "0.9.0",
+    "@nihilium/client-sdk": "2.0.0",
     "@zkpassport/sdk": "^0.16.2",
     "lucide-react": "^0.468.0",
     "poseidon-lite": "^0.3.0",

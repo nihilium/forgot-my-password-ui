@@ -15,6 +15,16 @@ export default defineConfig({
   // ES workers: the SDK's multi-threaded prover spawns `new Worker(new URL(...), { type: "module" })`,
   // which Vite's default "iife" worker format cannot build.
   worker: { format: "es" },
+  optimizeDeps: {
+    // client-sdk 2.x leaves @nihilium/groth16-ark external. Its multi-thread glue (wasm-bindgen-rayon)
+    // spawns workers via `new URL("./workerHelpers.js", import.meta.url)` and `import("../../..")`;
+    // pre-bundled into .vite/deps those paths no longer exist, the workers never report ready and
+    // initThreadPool() hangs forever (stuck on "loading keys"). Serve it from node_modules as-is.
+    exclude: ["@nihilium/groth16-ark"],
+    // The SDK's browser build uses native top-level await.
+    esbuildOptions: { target: "esnext" },
+  },
+  build: { target: "esnext" },
   server: {
     host: true, // Listen on all interfaces
     watch: {

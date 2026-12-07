@@ -122,10 +122,10 @@ export class ZKPassportUnsealingClient extends nhsdk.NihiliumUnsealingClient {
         return this.surfaced;
     }
 
-    /** `poseidon1(preimage)`, padded — what both the QR and the HashTie proof are about. */
+    /** `hashTieDigest(preimage)`, padded — what both the QR and the HashTie proof are about. */
     private tiedHashOf(preimage: string): string {
         return nhsdk.utils.toPaddedHex(
-            nhsdk.cryptoTools.poseidonTools.poseidon1([BigInt(preimage)]));
+            nhsdk.cryptoTools.hashTools.hashTieDigest(BigInt(preimage)));
     }
 
     /**

@@ -44,21 +44,16 @@ import type {
   RevWindowOption,
 } from "../types";
 
-import { nhsdk, preload_circuits, setProverBackend } from "@nihilium/client-sdk";
-import type { ProverBackendName } from "@nihilium/client-sdk";
+import { nhsdk, preload_circuits } from "@nihilium/client-sdk";
 import { unsealZKEmail, ZKEmailUnsealPhase } from "../nh/zkemailcollection";
 import { getZKEmailSeal } from "../nh/zkemailcollection";
 import { useEmailDomainCheck, REGISTER_EMAIL } from "../nh/useEmailDomainCheck";
 import logo from "../logo.webp";
 
-// Groth16 prover: arkworks by default, ?prover=snarkjs to compare. Set before preload_circuits()
-// so the selected backend is the one warmed up. arkworks runs multi-threaded only when the page is
-// cross-origin isolated (npm run dev:mt / preview:mt), otherwise single-threaded.
-const PROVER: ProverBackendName =
-  new URLSearchParams(window.location.search).get("prover") === "snarkjs" ? "snarkjs" : "arkworks";
-setProverBackend(PROVER);
-const PROVER_LABEL =
-  PROVER === "arkworks" ? `arkworks · ${window.crossOriginIsolated ? "multi-thread" : "single-thread"}` : "snarkjs";
+// Groth16 prover: arkworks is the only backend since client-sdk 2.0 (snarkjs was removed). It runs
+// multi-threaded only when the page is cross-origin isolated (npm run dev:mt / preview:mt),
+// otherwise single-threaded.
+const PROVER_LABEL = `arkworks · ${window.crossOriginIsolated ? "multi-thread" : "single-thread"}`;
 
 function hexId(): string {
   return (
